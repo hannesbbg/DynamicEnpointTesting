@@ -1,0 +1,272 @@
+package com.example.endpointtest;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jayway.jsonpath.Configuration;
+import com.jayway.jsonpath.JsonPath;
+import com.jayway.jsonpath.PathNotFoundException;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.TestFactory;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.DynamicTest.dynamicTest;
+
+class DynamicHttpEndpointsTest {
+
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
+    private static EndpointTestConfig config;
+    private static List<EndpointDefinition> endpoints;
+    private static HttpClient httpClient;
+
+    @BeforeAll
+    static void setup() {
+        config = EndpointTestConfig.fromSystemProperties();
+        endpoints = new EndpointCatalogLoader().load(config.catalogLocation());
+        httpClient = HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
+    }
+
+    @TestFactory
+    Stream<DynamicTest> testSelectedEndpoints() {
+        List<EndpointDefinition> selected = endpoints.stream()
+                .filter(config::matches)
+                .toList();
+
+        assertThat(selected)
+                .withFailMessage("Keine Endpunkte für Filter (include=%s, tags=%s) gefunden.",
+                        config.includedIds(), config.includedTags())
+                .isNotEmpty();
+
+        return selected.stream()
+                .map(ep -> dynamicTest(
+                        String.format("[%s] %s %s (%s)",
+                                ep.id(),
+                                ep.resolvedMethod(),
+                                ep.path(),
+                                ep.resolvedBaseUrl(config.baseUrl())),
+                        () -> executeSingleEndpointTest(ep)
+                ));
+    }
+
+    private void executeSingleEndpointTest(EndpointDefinition ep) throws IOException, InterruptedException {
+        TimedResponse timedResponse = sendRequest(ep, ep.queryParams());
+        HttpResponse<String> response = timedResponse.response();
+
+        String body = response.body() != null ? response.body() : "";
+        String bodyPreview = body.length() > 300 ? body.substring(0, 300) + "..." : body;
+
+        assertThat(response.statusCode())
+                .as("HTTP-Status für %s [%s] (Body: %s)", ep.id(), ep.resolvedMethod(), bodyPreview)
+                .isEqualTo(ep.resolvedExpectedStatus());
+
+        if (ep.maxResponseTimeMs() != null) {
+            assertThat(timedResponse.elapsedMs())
+                    .as("Antwortzeit in ms für %s", ep.id())
+                    .isLessThanOrEqualTo(ep.maxResponseTimeMs());
+        }
+
+        if (body.isBlank()) {
+            assertThat(ep.requiredJsonPaths())
+                    .as("Body ist leer, requiredJsonPaths für %s können nicht geprüft werden", ep.id())
+                    .isNullOrEmpty();
+            assertThat(ep.arrayExpectation())
+                    .as("Body ist leer, arrayExpectation für %s kann nicht geprüft werden", ep.id())
+                    .isNull();
+            return;
+        }
+
+        OBJECT_MAPPER.readTree(body);
+
+        Object document = Configuration.defaultConfiguration().jsonProvider().parse(body);
+
+        if (ep.requiredJsonPaths() != null) {
+            for (String jsonPath : ep.requiredJsonPaths()) {
+                assertJsonPathExists(document, jsonPath, ep.id());
+            }
+        }
+
+        if (ep.arrayExpectation() != null) {
+            validateArrayExpectation(ep, document);
+        }
+
+        if ("GET".equals(ep.resolvedMethod()) && ep.paging() != null && ep.paging().enabled()) {
+            validatePaging(ep, document);
+        }
+    }
+
+    private void validateArrayExpectation(EndpointDefinition ep, Object document) {
+        EndpointDefinition.ArrayExpectation exp = ep.arrayExpectation();
+        String path = exp.resolvedArrayPath();
+        List<?> items = readList(document, path, ep.id());
+        int actualSize = items.size();
+
+        if (exp.exactCount() != null) {
+            assertThat(actualSize)
+                    .as("Exakte Array-Größe unter '%s' bei '%s'", path, ep.id())
+                    .isEqualTo(exp.exactCount());
+        }
+        if (exp.minCount() != null) {
+            assertThat(actualSize)
+                    .as("Mindest-Array-Größe unter '%s' bei '%s'", path, ep.id())
+                    .isGreaterThanOrEqualTo(exp.minCount());
+        }
+        if (exp.maxCount() != null) {
+            assertThat(actualSize)
+                    .as("Maximal-Array-Größe unter '%s' bei '%s'", path, ep.id())
+                    .isLessThanOrEqualTo(exp.maxCount());
+        }
+    }
+
+    private void validatePaging(EndpointDefinition ep, Object firstPageDoc) throws IOException, InterruptedException {
+        EndpointDefinition.PagingSpec paging = ep.paging();
+        List<?> firstItems = readList(firstPageDoc, paging.itemsPath(), ep.id());
+        assertThat(firstItems)
+                .as("Seitenelemente unter %s für %s", paging.itemsPath(), ep.id())
+                .hasSizeLessThanOrEqualTo(paging.pageSize());
+
+        Number totalElements = readNumber(firstPageDoc, paging.totalElementsPath());
+        if (totalElements != null && totalElements.longValue() > paging.pageSize() && paging.maxPagesToCheck() > 1) {
+            Map<String, String> nextParams = new LinkedHashMap<>();
+            if (ep.queryParams() != null) {
+                nextParams.putAll(ep.queryParams());
+            }
+            nextParams.put(paging.pageParam(), "1");
+            nextParams.put(paging.sizeParam(), String.valueOf(paging.pageSize()));
+
+            TimedResponse page2Timed = sendRequest(ep, nextParams);
+            assertThat(page2Timed.response().statusCode()).isEqualTo(ep.resolvedExpectedStatus());
+
+            Object page2Doc = Configuration.defaultConfiguration()
+                    .jsonProvider()
+                    .parse(page2Timed.response().body());
+            List<?> page2Items = readList(page2Doc, paging.itemsPath(), ep.id());
+            assertThat(page2Items).isNotNull();
+        }
+    }
+
+    private TimedResponse sendRequest(EndpointDefinition ep, Map<String, String> queryParams)
+            throws IOException, InterruptedException {
+        URI uri = buildUri(ep.resolvedBaseUrl(config.baseUrl()), ep.path(), ep.pathParams(), queryParams);
+        String httpMethod = ep.resolvedMethod();
+
+        HttpRequest.BodyPublisher bodyPublisher = switch (httpMethod) {
+            case "POST", "PUT", "PATCH" -> HttpRequest.BodyPublishers.ofString(
+                    ep.body() != null ? ep.body() : "",
+                    StandardCharsets.UTF_8
+            );
+            case "DELETE" -> (ep.body() != null && !ep.body().isBlank())
+                    ? HttpRequest.BodyPublishers.ofString(ep.body(), StandardCharsets.UTF_8)
+                    : HttpRequest.BodyPublishers.noBody();
+            default -> HttpRequest.BodyPublishers.noBody();
+        };
+
+        HttpRequest.Builder builder = HttpRequest.newBuilder()
+                .uri(uri)
+                .timeout(Duration.ofSeconds(20))
+                .method(httpMethod, bodyPublisher);
+
+        if (config.bearerToken() != null) {
+            builder.header("Authorization", "Bearer " + config.bearerToken());
+        }
+
+        boolean sendsBody = "POST".equals(httpMethod) || "PUT".equals(httpMethod) || "PATCH".equals(httpMethod)
+                || ("DELETE".equals(httpMethod) && ep.body() != null && !ep.body().isBlank());
+        boolean hasExplicitContentType = ep.headers() != null
+                && ep.headers().keySet().stream().anyMatch(k -> k.equalsIgnoreCase("Content-Type"));
+        if (sendsBody && !hasExplicitContentType) {
+            builder.header("Content-Type", ep.resolvedContentType());
+        }
+
+        if (ep.headers() != null) {
+            ep.headers().forEach(builder::header);
+        }
+
+        long startNs = System.nanoTime();
+        HttpResponse<String> response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+
+        return new TimedResponse(response, elapsedMs);
+    }
+
+    private URI buildUri(String baseUrl,
+                         String path,
+                         Map<String, String> pathParams,
+                         Map<String, String> queryParams) {
+        String normalizedBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        String normalizedPath = path.startsWith("/") ? path : "/" + path;
+
+        if (pathParams != null) {
+            for (Map.Entry<String, String> entry : pathParams.entrySet()) {
+                String encodedVal = URLEncoder.encode(entry.getValue(), StandardCharsets.UTF_8);
+                normalizedPath = normalizedPath.replace("{" + entry.getKey() + "}", encodedVal);
+            }
+        }
+
+        String fullUrl = normalizedBase + normalizedPath;
+        if (queryParams != null && !queryParams.isEmpty()) {
+            String queryString = queryParams.entrySet().stream()
+                    .map(e -> URLEncoder.encode(e.getKey(), StandardCharsets.UTF_8) + "="
+                            + URLEncoder.encode(e.getValue(), StandardCharsets.UTF_8))
+                    .collect(Collectors.joining("&"));
+            fullUrl = fullUrl + (fullUrl.contains("?") ? "&" : "?") + queryString;
+        }
+
+        return URI.create(fullUrl);
+    }
+
+    private void assertJsonPathExists(Object doc, String jsonPath, String endpointId) {
+        try {
+            Object val = JsonPath.read(doc, jsonPath);
+            assertThat(val)
+                    .as("JSON-Pfad '%s' bei Endpunkt '%s'", jsonPath, endpointId)
+                    .isNotNull();
+        } catch (PathNotFoundException ex) {
+            fail(String.format("Pfad '%s' fehlt in Antwort von Endpunkt '%s'", jsonPath, endpointId));
+        }
+    }
+
+    private List<?> readList(Object doc, String jsonPath, String endpointId) {
+        try {
+            Object val = JsonPath.read(doc, jsonPath);
+            assertThat(val)
+                    .as("Erwarte Liste unter '%s' bei '%s'", jsonPath, endpointId)
+                    .isInstanceOf(List.class);
+            return (List<?>) val;
+        } catch (PathNotFoundException ex) {
+            fail(String.format("Listen-Pfad '%s' fehlt bei '%s'", jsonPath, endpointId));
+            return List.of();
+        }
+    }
+
+    private Number readNumber(Object doc, String jsonPath) {
+        if (jsonPath == null || jsonPath.isBlank()) {
+            return null;
+        }
+        try {
+            Object val = JsonPath.read(doc, jsonPath);
+            return (val instanceof Number n) ? n : null;
+        } catch (PathNotFoundException ex) {
+            return null;
+        }
+    }
+
+    private record TimedResponse(HttpResponse<String> response, long elapsedMs) {}
+}

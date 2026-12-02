@@ -1,3 +1,5 @@
+baseUrl: "http://localhost:8080"
+
 endpoints:
   - id: "get-posts-by-user"
     description: "GET Liste mit exakter Elementanzahl"
@@ -17,26 +19,39 @@ endpoints:
       arrayPath: "$"
       exactCount: 10
 
-  - id: "get-weather-hourly"
-    description: "GET verschachteltes Array mit Min-/Max-Grenzen"
+  - id: "get-ids-list"
+    description: "Prüft Objekt mit ids-Array und Länge 4"
     method: "GET"
-    baseUrl: "https://api.open-meteo.com"
-    path: "/v1/forecast"
-    tags: ["read", "get", "array", "public"]
-    queryParams:
-      latitude: "49.8988"
-      longitude: "10.9028"
-      current: "temperature_2m"
-      hourly: "temperature_2m"
+    baseUrl: "https://dein-service.example.com"
+    path: "/api/items/ids"
+    tags: ["read", "get", "array"]
     expectedStatus: 200
     requiredJsonPaths:
-      - "$.latitude"
-      - "$.longitude"
-      - "$.current.temperature_2m"
+      - "$.ids"
+      - "$.ids[0]"
+      - "$.ids[3]"
     arrayExpectation:
-      arrayPath: "$.hourly.time"
-      minCount: 24
-      maxCount: 500
+      arrayPath: "$.ids"
+      exactCount: 4
+
+  - id: "get-publikation-details"
+    description: "Prüft nullable Felder, leere Objekte/Arrays und konkrete Werte"
+    method: "GET"
+    path: "/api/publikationen/details"
+    tags: ["read", "get"]
+    expectedStatus: 200
+    requiredJsonPaths:
+      - "$[0].publikationArt"
+      - "$[0].aktiv_Details.aktiv_ID"
+    expectedJsonValues:
+      "$[0].publikationArt": null
+      "$[0].aktiv_Details.aktiv_ID": "234234"
+      "$[0].aktiv_verknuepfungen.berechtigungen.readOnly": true
+      "$[0].leerObjekt": "{}"
+      "$[0].leerArray": "[]"
+    arrayExpectation:
+      arrayPath: "$"
+      exactCount: 1
 
   - id: "post-create-post"
     description: "POST neuen Eintrag anlegen"

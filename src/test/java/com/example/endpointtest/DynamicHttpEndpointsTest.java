@@ -3,6 +3,7 @@ package com.example.endpointtest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.Configuration;
 import com.jayway.jsonpath.JsonPath;
+import com.jayway.jsonpath.Option;
 import com.jayway.jsonpath.PathNotFoundException;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DynamicTest;
@@ -29,6 +30,8 @@ import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 class DynamicHttpEndpointsTest {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final Configuration JSON_PATH_CONFIG = Configuration.defaultConfiguration()
+            .addOptions(Option.DEFAULT_PATH_LEAF_TO_NULL);
 
     private static EndpointTestConfig config;
     private static List<EndpointDefinition> endpoints;
@@ -91,17 +94,24 @@ class DynamicHttpEndpointsTest {
                 assertThat(ep.requiredJsonPaths())
                         .as("Body ist leer, requiredJsonPaths für %s können nicht geprüft werden", ep.id())
                         .isNullOrEmpty();
+                assertThat(ep.expectedJsonValues())
+                        .as("Body ist leer, expectedJsonValues für %s können nicht geprüft werden", ep.id())
+                        .isNullOrEmpty();
                 assertThat(ep.arrayExpectation())
                         .as("Body ist leer, arrayExpectation für %s kann nicht geprüft werden", ep.id())
                         .isNull();
             } else {
                 OBJECT_MAPPER.readTree(body);
-                Object document = Configuration.defaultConfiguration().jsonProvider().parse(body);
+                Object document = JSON_PATH_CONFIG.jsonProvider().parse(body);
 
                 if (ep.requiredJsonPaths() != null) {
                     for (String jsonPath : ep.requiredJsonPaths()) {
                         assertJsonPathExists(document, jsonPath, ep.id());
                     }
+                }
+
+                if (ep.expectedJsonValues() != null) {
+                    assertJsonPathValues(document, ep.expectedJsonValues(), ep.id());
                 }
 
                 if (ep.arrayExpectation() != null) {
@@ -165,9 +175,7 @@ class DynamicHttpEndpointsTest {
             TimedResponse page2Timed = sendRequest(ep, nextUri);
             assertThat(page2Timed.response().statusCode()).isEqualTo(ep.resolvedExpectedStatus());
 
-            Object page2Doc = Configuration.defaultConfiguration()
-                    .jsonProvider()
-                    .parse(page2Timed.response().body());
+            Object page2Doc = JSON_PATH_CONFIG.jsonProvider().parse(page2Timed.response().body());
             List<?> page2Items = readList(page2Doc, paging.itemsPath(), ep.id());
             assertThat(page2Items).isNotNull();
         }
@@ -244,18 +252,58 @@ class DynamicHttpEndpointsTest {
 
     private void assertJsonPathExists(Object doc, String jsonPath, String endpointId) {
         try {
-            Object val = JsonPath.read(doc, jsonPath);
-            assertThat(val)
-                    .as("JSON-Pfad '%s' bei Endpunkt '%s'", jsonPath, endpointId)
-                    .isNotNull();
+            JsonPath.using(JSON_PATH_CONFIG).parse(doc).read(jsonPath);
         } catch (PathNotFoundException ex) {
             fail(String.format("Pfad '%s' fehlt in Antwort von Endpunkt '%s'", jsonPath, endpointId));
         }
     }
 
+    private void assertJsonPathValues(Object doc, Map<String, Object> expectedValues, String endpointId) {
+        for (Map.Entry<String, Object> entry : expectedValues.entrySet()) {
+            String jsonPath = entry.getKey();
+            Object expected = entry.getValue();
+
+            Object actual;
+            try {
+                actual = JsonPath.using(JSON_PATH_CONFIG).parse(doc).read(jsonPath);
+            } catch (PathNotFoundException ex) {
+                fail(String.format("Pfad '%s' fehlt in Antwort von Endpunkt '%s'", jsonPath, endpointId));
+                return;
+            }
+
+            if (expected == null) {
+                assertThat(actual)
+                        .as("Wert unter '%s' bei '%s' sollte null sein", jsonPath, endpointId)
+                        .isNull();
+            } else if ("{}".equals(expected)) {
+                assertThat(actual)
+                        .as("Wert unter '%s' bei '%s' sollte ein leeres Objekt ({}) sein", jsonPath, endpointId)
+                        .isInstanceOf(Map.class);
+                assertThat((Map<?, ?>) actual)
+                        .as("Objekt unter '%s' bei '%s' sollte leer sein", jsonPath, endpointId)
+                        .isEmpty();
+            } else if ("[]".equals(expected)) {
+                assertThat(actual)
+                        .as("Wert unter '%s' bei '%s' sollte ein leeres Array ([]) sein", jsonPath, endpointId)
+                        .isInstanceOf(List.class);
+                assertThat((List<?>) actual)
+                        .as("Array unter '%s' bei '%s' sollte leer sein", jsonPath, endpointId)
+                        .isEmpty();
+            } else if (expected instanceof Number expectedNum && actual instanceof Number actualNum) {
+                assertThat(actualNum.doubleValue())
+                        .as("Zahlenwert unter '%s' bei '%s'", jsonPath, endpointId)
+                        .isEqualTo(expectedNum.doubleValue());
+            } else {
+                assertThat(actual)
+                        .as("Wert unter '%s' bei '%s'", jsonPath, endpointId)
+                        .isEqualTo(expected);
+            }
+        }
+    }
+
     private List<?> readList(Object doc, String jsonPath, String endpointId) {
         try {
-            Object val = JsonPath.read(doc, jsonPath);
+            Object val = JsonPath.using(JSON_PATH_CONFIG).parse(doc).read(jsonPath);
             assertThat(val)
                     .as("Erwarte Liste unter '%s' bei '%s'", jsonPath, endpointId)
                     .isInstanceOf(List.class);
@@ -271,7 +319,7 @@ class DynamicHttpEndpointsTest {
             return null;
         }
         try {
-            Object val = JsonPath.read(doc, jsonPath);
+            Object val = JsonPath.using(JSON_PATH_CONFIG).parse(doc).read(jsonPath);
             return (val instanceof Number n) ? n : null;
         } catch (PathNotFoundException ex) {
             return null;

@@ -17,6 +17,7 @@ public record EndpointDefinition(
         String body,
         Integer expectedStatus,
         List<String> requiredJsonPaths,
+        Map<String, Object> expectedJsonValues,
         ArrayExpectation arrayExpectation,
         Long maxResponseTimeMs,
         PagingSpec paging

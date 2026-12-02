@@ -66,49 +66,59 @@ class DynamicHttpEndpointsTest {
                 ));
     }
 
-    private void executeSingleEndpointTest(EndpointDefinition ep) throws IOException, InterruptedException {
-        TimedResponse timedResponse = sendRequest(ep, ep.queryParams());
-        HttpResponse<String> response = timedResponse.response();
+    private void executeSingleEndpointTest(EndpointDefinition ep) throws Throwable {
+        String method = ep.resolvedMethod();
+        URI uri = buildUri(ep.resolvedBaseUrl(config.baseUrl()), ep.path(), ep.pathParams(), ep.queryParams());
 
-        String body = response.body() != null ? response.body() : "";
-        String bodyPreview = body.length() > 300 ? body.substring(0, 300) + "..." : body;
+        try {
+            TimedResponse timedResponse = sendRequest(ep, uri);
+            HttpResponse<String> response = timedResponse.response();
 
-        assertThat(response.statusCode())
-                .as("HTTP-Status für %s [%s] (Body: %s)", ep.id(), ep.resolvedMethod(), bodyPreview)
-                .isEqualTo(ep.resolvedExpectedStatus());
+            String body = response.body() != null ? response.body() : "";
+            String bodyPreview = body.length() > 300 ? body.substring(0, 300) + "..." : body;
 
-        if (ep.maxResponseTimeMs() != null) {
-            assertThat(timedResponse.elapsedMs())
-                    .as("Antwortzeit in ms für %s", ep.id())
-                    .isLessThanOrEqualTo(ep.maxResponseTimeMs());
-        }
+            assertThat(response.statusCode())
+                    .as("HTTP-Status für %s [%s %s] (Body: %s)", ep.id(), method, uri, bodyPreview)
+                    .isEqualTo(ep.resolvedExpectedStatus());
 
-        if (body.isBlank()) {
-            assertThat(ep.requiredJsonPaths())
-                    .as("Body ist leer, requiredJsonPaths für %s können nicht geprüft werden", ep.id())
-                    .isNullOrEmpty();
-            assertThat(ep.arrayExpectation())
-                    .as("Body ist leer, arrayExpectation für %s kann nicht geprüft werden", ep.id())
-                    .isNull();
-            return;
-        }
-
-        OBJECT_MAPPER.readTree(body);
-
-        Object document = Configuration.defaultConfiguration().jsonProvider().parse(body);
-
-        if (ep.requiredJsonPaths() != null) {
-            for (String jsonPath : ep.requiredJsonPaths()) {
-                assertJsonPathExists(document, jsonPath, ep.id());
+            if (ep.maxResponseTimeMs() != null) {
+                assertThat(timedResponse.elapsedMs())
+                        .as("Antwortzeit in ms für %s [%s %s]", ep.id(), method, uri)
+                        .isLessThanOrEqualTo(ep.maxResponseTimeMs());
             }
-        }
 
-        if (ep.arrayExpectation() != null) {
-            validateArrayExpectation(ep, document);
-        }
+            if (body.isBlank()) {
+                assertThat(ep.requiredJsonPaths())
+                        .as("Body ist leer, requiredJsonPaths für %s können nicht geprüft werden", ep.id())
+                        .isNullOrEmpty();
+                assertThat(ep.arrayExpectation())
+                        .as("Body ist leer, arrayExpectation für %s kann nicht geprüft werden", ep.id())
+                        .isNull();
+            } else {
+                OBJECT_MAPPER.readTree(body);
+                Object document = Configuration.defaultConfiguration().jsonProvider().parse(body);
 
-        if ("GET".equals(ep.resolvedMethod()) && ep.paging() != null && ep.paging().enabled()) {
-            validatePaging(ep, document);
+                if (ep.requiredJsonPaths() != null) {
+                    for (String jsonPath : ep.requiredJsonPaths()) {
+                        assertJsonPathExists(document, jsonPath, ep.id());
+                    }
+                }
+
+                if (ep.arrayExpectation() != null) {
+                    validateArrayExpectation(ep, document);
+                }
+
+                if ("GET".equals(method) && ep.paging() != null && ep.paging().enabled()) {
+                    validatePaging(ep, document);
+                }
+            }
+
+            System.out.printf("[OK]   %-6s %-65s (Status: %d, %d ms) - %s%n",
+                    method, uri, response.statusCode(), timedResponse.elapsedMs(), ep.id());
+        } catch (Throwable ex) {
+            System.out.printf("[FAIL] %-6s %-65s -> %s%n",
+                    method, uri, ex.getMessage());
+            throw ex;
         }
     }
 
@@ -151,7 +161,8 @@ class DynamicHttpEndpointsTest {
             nextParams.put(paging.pageParam(), "1");
             nextParams.put(paging.sizeParam(), String.valueOf(paging.pageSize()));
 
-            TimedResponse page2Timed = sendRequest(ep, nextParams);
+            URI nextUri = buildUri(ep.resolvedBaseUrl(config.baseUrl()), ep.path(), ep.pathParams(), nextParams);
+            TimedResponse page2Timed = sendRequest(ep, nextUri);
             assertThat(page2Timed.response().statusCode()).isEqualTo(ep.resolvedExpectedStatus());
 
             Object page2Doc = Configuration.defaultConfiguration()
@@ -162,9 +173,8 @@ class DynamicHttpEndpointsTest {
         }
     }
 
-    private TimedResponse sendRequest(EndpointDefinition ep, Map<String, String> queryParams)
+    private TimedResponse sendRequest(EndpointDefinition ep, URI uri)
             throws IOException, InterruptedException {
-        URI uri = buildUri(ep.resolvedBaseUrl(config.baseUrl()), ep.path(), ep.pathParams(), queryParams);
         String httpMethod = ep.resolvedMethod();
 
         HttpRequest.BodyPublisher bodyPublisher = switch (httpMethod) {

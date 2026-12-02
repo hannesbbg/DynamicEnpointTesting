@@ -21,7 +21,25 @@ public class EndpointCatalogLoader {
             }
             EndpointDefinition.CatalogWrapper wrapper =
                     yamlMapper.readValue(in, EndpointDefinition.CatalogWrapper.class);
-            return wrapper.endpoints() != null ? wrapper.endpoints() : List.of();
+            List<EndpointDefinition> rawList = wrapper.endpoints() != null ? wrapper.endpoints() : List.of();
+            String catalogBaseUrl = (wrapper.baseUrl() != null && !wrapper.baseUrl().isBlank())
+                    ? wrapper.baseUrl().trim()
+                    : null;
+
+            if (catalogBaseUrl == null) {
+                return rawList;
+            }
+
+            return rawList.stream()
+                    .map(ep -> (ep.baseUrl() == null || ep.baseUrl().isBlank())
+                            ? new EndpointDefinition(
+                            ep.id(), ep.description(), ep.method(), catalogBaseUrl,
+                            ep.path(), ep.tags(), ep.pathParams(), ep.queryParams(),
+                            ep.headers(), ep.contentType(), ep.body(), ep.expectedStatus(),
+                            ep.requiredJsonPaths(), ep.arrayExpectation(),
+                            ep.maxResponseTimeMs(), ep.paging())
+                            : ep)
+                    .toList();
         } catch (IOException e) {
             throw new IllegalStateException("Fehler beim Lesen von " + location, e);
         }

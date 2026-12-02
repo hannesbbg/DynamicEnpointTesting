@@ -58,5 +58,8 @@ public record EndpointDefinition(
             String totalElementsPath
     ) {}
 
-    public record CatalogWrapper(List<EndpointDefinition> endpoints) {}
+    public record CatalogWrapper(
+            String baseUrl,
+            List<EndpointDefinition> endpoints
+    ) {}
 }

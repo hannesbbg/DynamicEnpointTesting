@@ -36,7 +36,7 @@ public class EndpointCatalogLoader {
                             ep.id(), ep.description(), ep.method(), catalogBaseUrl,
                             ep.path(), ep.tags(), ep.pathParams(), ep.queryParams(),
                             ep.headers(), ep.contentType(), ep.body(), ep.expectedStatus(),
-                            ep.requiredJsonPaths(), ep.expectedJsonValues(),
+                            ep.requiredJsonPaths(), ep.expectedJsonValues(), ep.expectedBody(),
                             ep.arrayExpectation(), ep.maxResponseTimeMs(), ep.paging())
                             : ep)
                     .toList();

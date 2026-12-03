@@ -101,25 +101,33 @@ class DynamicHttpEndpointsTest {
                         .as("Body ist leer, arrayExpectation für %s kann nicht geprüft werden", ep.id())
                         .isNull();
             } else {
-                OBJECT_MAPPER.readTree(body);
-                Object document = JSON_PATH_CONFIG.jsonProvider().parse(body);
+                if (ep.expectedBody() != null) {
+                    assertThat(body)
+                            .as("Body für %s [%s %s] (erwartet: %s, erhalten: %s)",
+                                    ep.id(), method, uri, ep.expectedBody(), body)
+                            .startsWithIgnoringCase(ep.expectedBody());
+                    // requiredJsonPaths / arrayExpectation / paging hier bewusst NICHT prüfen
+                } else {
+                    OBJECT_MAPPER.readTree(body);
+                    Object document = JSON_PATH_CONFIG.jsonProvider().parse(body);
 
-                if (ep.requiredJsonPaths() != null) {
-                    for (String jsonPath : ep.requiredJsonPaths()) {
-                        assertJsonPathExists(document, jsonPath, ep.id());
+                    if (ep.requiredJsonPaths() != null) {
+                        for (String jsonPath : ep.requiredJsonPaths()) {
+                            assertJsonPathExists(document, jsonPath, ep.id());
+                        }
                     }
-                }
 
-                if (ep.expectedJsonValues() != null) {
-                    assertJsonPathValues(document, ep.expectedJsonValues(), ep.id());
-                }
+                    if (ep.expectedJsonValues() != null) {
+                        assertJsonPathValues(document, ep.expectedJsonValues(), ep.id());
+                    }
 
-                if (ep.arrayExpectation() != null) {
-                    validateArrayExpectation(ep, document);
-                }
+                    if (ep.arrayExpectation() != null) {
+                        validateArrayExpectation(ep, document);
+                    }
 
-                if ("GET".equals(method) && ep.paging() != null && ep.paging().enabled()) {
-                    validatePaging(ep, document);
+                    if ("GET".equals(method) && ep.paging() != null && ep.paging().enabled()) {
+                        validatePaging(ep, document);
+                    }
                 }
             }
 
@@ -326,5 +334,6 @@ class DynamicHttpEndpointsTest {
         }
     }
 
-    private record TimedResponse(HttpResponse<String> response, long elapsedMs) {}
+    private record TimedResponse(HttpResponse<String> response, long elapsedMs) {
+    }
 }

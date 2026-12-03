@@ -18,6 +18,7 @@ public record EndpointDefinition(
         Integer expectedStatus,
         List<String> requiredJsonPaths,
         Map<String, Object> expectedJsonValues,
+        String expectedBody, //added
         ArrayExpectation arrayExpectation,
         Long maxResponseTimeMs,
         PagingSpec paging
@@ -57,10 +58,12 @@ public record EndpointDefinition(
             int maxPagesToCheck,
             String itemsPath,
             String totalElementsPath
-    ) {}
+    ) {
+    }
 
     public record CatalogWrapper(
             String baseUrl,
             List<EndpointDefinition> endpoints
-    ) {}
+    ) {
+    }
 }

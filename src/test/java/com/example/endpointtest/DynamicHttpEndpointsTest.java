@@ -97,16 +97,15 @@ class DynamicHttpEndpointsTest {
                 assertThat(ep.expectedJsonValues())
                         .as("Body ist leer, expectedJsonValues für %s können nicht geprüft werden", ep.id())
                         .isNullOrEmpty();
-                assertThat(ep.arrayExpectation())
-                        .as("Body ist leer, arrayExpectation für %s kann nicht geprüft werden", ep.id())
-                        .isNull();
+                assertThat(ep.arrayExpectations())
+                        .as("Body ist leer, arrayExpectations für %s können nicht geprüft werden", ep.id())
+                        .isNullOrEmpty();
             } else {
                 if (ep.expectedBody() != null) {
                     assertThat(body)
                             .as("Body für %s [%s %s] (erwartet: %s, erhalten: %s)",
                                     ep.id(), method, uri, ep.expectedBody(), body)
                             .startsWithIgnoringCase(ep.expectedBody());
-                    // requiredJsonPaths / arrayExpectation / paging hier bewusst NICHT prüfen
                 } else {
                     OBJECT_MAPPER.readTree(body);
                     Object document = JSON_PATH_CONFIG.jsonProvider().parse(body);
@@ -121,8 +120,10 @@ class DynamicHttpEndpointsTest {
                         assertJsonPathValues(document, ep.expectedJsonValues(), ep.id());
                     }
 
-                    if (ep.arrayExpectation() != null) {
-                        validateArrayExpectation(ep, document);
+                    if (ep.arrayExpectations() != null) {
+                        for (EndpointDefinition.ArrayExpectation exp : ep.arrayExpectations()) {
+                            validateArrayExpectation(ep, document, exp);
+                        }
                     }
 
                     if ("GET".equals(method) && ep.paging() != null && ep.paging().enabled()) {
@@ -140,8 +141,7 @@ class DynamicHttpEndpointsTest {
         }
     }
 
-    private void validateArrayExpectation(EndpointDefinition ep, Object document) {
-        EndpointDefinition.ArrayExpectation exp = ep.arrayExpectation();
+    private void validateArrayExpectation(EndpointDefinition ep, Object document, EndpointDefinition.ArrayExpectation exp) {
         String path = exp.resolvedArrayPath();
         List<?> items = readList(document, path, ep.id());
         int actualSize = items.size();

@@ -18,8 +18,8 @@ public record EndpointDefinition(
         Integer expectedStatus,
         List<String> requiredJsonPaths,
         Map<String, Object> expectedJsonValues,
-        String expectedBody, //added
-        ArrayExpectation arrayExpectation,
+        String expectedBody,
+        List<ArrayExpectation> arrayExpectations,
         Long maxResponseTimeMs,
         PagingSpec paging
 ) {

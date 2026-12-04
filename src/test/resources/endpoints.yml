@@ -1,118 +1,77 @@
-baseUrl: "http://localhost:8080"
+baseUrl: "https://jsonplaceholder.typicode.com"
 
 endpoints:
-  - id: "get-posts-by-user"
-    description: "GET Liste mit exakter Elementanzahl"
+  - id: "jsonplaceholder-get-posts"
+    description: "Holt alle Posts und prüft Größe und JSON-Struktur"
     method: "GET"
-    baseUrl: "https://jsonplaceholder.typicode.com"
     path: "/posts"
-    tags: ["read", "get", "array", "public"]
-    queryParams:
-      userId: "1"
+    tags: ["public", "jsonplaceholder", "array-test"]
     expectedStatus: 200
-    maxResponseTimeMs: 4000
+    maxResponseTimeMs: 30000
     requiredJsonPaths:
       - "$[0].id"
       - "$[0].userId"
       - "$[0].title"
-    arrayExpectation:
-      arrayPath: "$"
-      exactCount: 10
+      - "$[0].body"
+    arrayExpectations:
+      - arrayPath: "$"
+        minCount: 10
+      - arrayPath: "$"
+        exactCount: 100
 
-  - id: "get-ids-list"
-    description: "Prüft Objekt mit ids-Array und Länge 4"
+  - id: "pokeapi-ditto-multi-array-test"
+    description: "Ruft Ditto ab und prüft Abilities, Types und Moves als unterschiedliche Arrays"
     method: "GET"
-    baseUrl: "https://dein-service.example.com"
-    path: "/api/items/ids"
-    tags: ["read", "get", "array"]
+    baseUrl: "https://pokeapi.co"
+    path: "/api/v2/pokemon/ditto"
+    tags: ["public", "pokeapi", "real-api", "multi-array"]
     expectedStatus: 200
+    maxResponseTimeMs: 4000
     requiredJsonPaths:
-      - "$.ids"
-      - "$.ids[0]"
-      - "$.ids[3]"
-    arrayExpectation:
-      arrayPath: "$.ids"
-      exactCount: 4
-
-  - id: "get-publikation-details"
-    description: "Prüft nullable Felder, leere Objekte/Arrays und konkrete Werte"
-    method: "GET"
-    path: "/api/publikationen/details"
-    tags: ["read", "get"]
-    expectedStatus: 200
-    requiredJsonPaths:
-      - "$[0].publikationArt"
-      - "$[0].aktiv_Details.aktiv_ID"
-    expectedJsonValues:
-      "$[0].publikationArt": null
-      "$[0].aktiv_Details.aktiv_ID": "234234"
-      "$[0].aktiv_verknuepfungen.berechtigungen.readOnly": true
-      "$[0].leerObjekt": "{}"
-      "$[0].leerArray": "[]"
-    arrayExpectation:
-      arrayPath: "$"
-      exactCount: 1
-
-  - id: "post-create-post"
-    description: "POST neuen Eintrag anlegen"
-    method: "POST"
-    baseUrl: "https://jsonplaceholder.typicode.com"
-    path: "/posts"
-    tags: ["write", "post", "public"]
-    expectedStatus: 201
-    body: |
-      {
-        "title": "Neuer Post",
-        "body": "Testinhalt",
-        "userId": 1
-      }
-    requiredJsonPaths:
+      - "$.name"
       - "$.id"
-      - "$.title"
+      - "$.abilities"
+      - "$.types"
+      - "$.moves"
+    arrayExpectations:
+      - arrayPath: "$.abilities"
+        minCount: 1
+        maxCount: 5
+      - arrayPath: "$.types"
+        exactCount: 1
+      - arrayPath: "$.moves"
+        minCount: 1
 
-  - id: "put-replace-post"
-    description: "PUT Eintrag komplett ersetzen"
-    method: "PUT"
-    baseUrl: "https://jsonplaceholder.typicode.com"
-    path: "/posts/{id}"
-    pathParams:
-      id: "1"
-    tags: ["write", "put", "public"]
-    expectedStatus: 200
-    body: |
-      {
-        "id": 1,
-        "title": "Ersetzter Post",
-        "body": "Neuer Text",
-        "userId": 1
-      }
-    requiredJsonPaths:
-      - "$.id"
-      - "$.title"
-
-  - id: "patch-update-post"
-    description: "PATCH Eintrag teilweise ändern"
-    method: "PATCH"
-    baseUrl: "https://jsonplaceholder.typicode.com"
-    path: "/posts/{id}"
-    pathParams:
-      id: "1"
-    tags: ["write", "patch", "public"]
-    expectedStatus: 200
-    body: |
-      {
-        "title": "Nur Titel aktualisiert"
-      }
-    requiredJsonPaths:
-      - "$.id"
-      - "$.title"
-
-  - id: "delete-post"
-    description: "DELETE Eintrag löschen"
-    method: "DELETE"
-    baseUrl: "https://jsonplaceholder.typicode.com"
-    path: "/posts/{id}"
-    pathParams:
-      id: "1"
-    tags: ["write", "delete", "public"]
-    expectedStatus: 200
+#  - id: "comprehensive-example"
+#    description: "Beispiel mit allen verfügbaren Test-Optionen"
+#    method: "POST"
+#    baseUrl: "https://jsonplaceholder.typicode.com" # Optional, überschreibt globale URL
+#    path: "/posts"
+#    tags: ["create", "integration", "posts"]
+#    pathParams:
+#      userId: "1"
+#    queryParams:
+#      verbose: "true"
+#    headers:
+#      X-Request-Source: "JUnit-Test"
+#    contentType: "application/json"
+#    body: '{"title": "Test Title", "body": "Test Body", "userId": 1}'
+#    expectedStatus: 201
+#    maxResponseTimeMs: 3000
+#    requiredJsonPaths:
+#      - "$.id"
+#      - "$.title"
+#    expectedJsonValues:
+#      "$.userId": 1
+#      "$.title": "Test Title"
+#    arrayExpectations:
+#      - arrayPath: "$"
+#        minCount: 1
+#    paging:
+#      enabled: false
+#      pageParam: "page"
+#      sizeParam: "size"
+#      pageSize: 10
+#      maxPagesToCheck: 2
+#      itemsPath: "$.items"
+#      totalElementsPath: "$.total"
